@@ -125,3 +125,35 @@ class TestRunHybridRag:
         assert "sources" in result
         assert "rrf_scores" in result
         assert result["answer"] == "This is a mock LLM answer."
+
+
+class TestSparseZeroScores:
+    def test_documents_with_no_query_term_are_not_ranked_sparsely(self):
+        """A BM25 score of 0 means no term matched; such docs must not enter the RRF fusion."""
+        from langchain_core.vectorstores import VectorStore
+        from src.techniques.hybrid_search import HybridRetriever
+
+        docs = [
+            Document(page_content="Autovacuum reclaims dead tuples.", metadata={"source": "a"}),
+            Document(page_content="Binary search finds a regression.", metadata={"source": "b"}),
+            Document(page_content="Kubernetes probes check liveness.", metadata={"source": "c"}),
+        ]
+        store = MagicMock(spec=VectorStore)
+        store.similarity_search.return_value = []  # isolate the sparse side
+
+        results = HybridRetriever(store, docs, top_k=3).retrieve("probes")
+
+        assert [r.document.metadata["source"] for r in results] == ["c"]
+
+    def test_query_matching_nothing_yields_no_sparse_hits(self):
+        from langchain_core.vectorstores import VectorStore
+        from src.techniques.hybrid_search import HybridRetriever
+
+        docs = [
+            Document(page_content="Autovacuum reclaims dead tuples.", metadata={"source": "a"}),
+            Document(page_content="Binary search finds a regression.", metadata={"source": "b"}),
+        ]
+        store = MagicMock(spec=VectorStore)
+        store.similarity_search.return_value = []
+
+        assert HybridRetriever(store, docs, top_k=3).retrieve("zzzz") == []
