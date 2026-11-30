@@ -142,8 +142,12 @@ def build_crag_graph(
         return "generate" if ok_ratio >= 0.5 else "web_search"
 
     def web_search_node(state: GraphState) -> GraphState:
-        docs = _web_search(state["query"]) or state["documents"]
-        return {**state, "documents": docs, "used_web": True}
+        web_docs = _web_search(state["query"])
+        if not web_docs:
+            return {**state, "used_web": False}
+        # Drop the stale grades, or generate_node would keep the few locally graded-relevant
+        # docs and ignore the web results (run_corrective_rag replaces them too).
+        return {**state, "documents": web_docs, "graded": [], "used_web": True}
 
     def generate_node(state: GraphState) -> GraphState:
         relevant = [d for d, ok in state.get("graded", []) if ok] or state["documents"]
