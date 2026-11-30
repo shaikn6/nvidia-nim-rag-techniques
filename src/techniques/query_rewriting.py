@@ -9,6 +9,7 @@ Three complementary strategies:
 from __future__ import annotations
 
 from dataclasses import dataclass
+from itertools import zip_longest
 from typing import Any
 
 from langchain_core.documents import Document
@@ -69,11 +70,14 @@ def multi_query_retrieve(
     raw = llm.invoke(_MULTI_QUERY_PROMPT.format(n=n_variants, query=query)).content
     variants = [q.strip() for q in raw.strip().splitlines() if q.strip()][:n_variants]
 
+    # Interleave by rank: concatenating then truncating to top_k would let the first
+    # variant fill the whole budget and silently discard every other variant.
+    per_variant = [vector_store.similarity_search(variant, k=top_k) for variant in variants]
     seen: set[str] = set()
     merged: list[Document] = []
-    for variant in variants:
-        for doc in vector_store.similarity_search(variant, k=top_k):
-            if doc.page_content not in seen:
+    for rank_slice in zip_longest(*per_variant):
+        for doc in rank_slice:
+            if doc is not None and doc.page_content not in seen:
                 seen.add(doc.page_content)
                 merged.append(doc)
 
