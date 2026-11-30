@@ -83,8 +83,12 @@ class HybridRetriever:
 
         tokens = _tokenize(query)
         bm25_scores = self._bm25.get_scores(tokens)
+        # A zero score means no query term matched; ranking those docs would feed arbitrary
+        # corpus-order noise into the fusion.
         sparse_ranked = [
-            self._docs[i] for i in sorted(range(len(bm25_scores)), key=lambda x: -bm25_scores[x])
+            self._docs[i]
+            for i in sorted(range(len(bm25_scores)), key=lambda x: -bm25_scores[x])
+            if bm25_scores[i] > 0
         ][: self._top_k * 2]
 
         fused = reciprocal_rank_fusion([dense_docs, sparse_ranked], k=self._rrf_k)
