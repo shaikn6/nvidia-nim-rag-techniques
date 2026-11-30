@@ -163,3 +163,29 @@ class TestRunQueryRewritingRag:
             run_query_rewriting_rag(
                 "q", "hyde", mock_llm_variants, mock_vector_store, embeddings=None
             )
+
+
+class TestMultiQueryUnion:
+    def test_later_variants_contribute_when_first_fills_top_k(self):
+        """Each variant's results must reach the merge, not be cut off by the first variant."""
+        from langchain_core.documents import Document
+
+        def doc(name):
+            return Document(page_content=name, metadata={"source": name})
+
+        results = {
+            "v1": [doc(f"a{i}") for i in range(5)],
+            "v2": [doc(f"b{i}") for i in range(5)],
+            "v3": [doc(f"c{i}") for i in range(5)],
+        }
+        store = MagicMock()
+        store.similarity_search.side_effect = lambda q, k: results[q][:k]
+        llm = MagicMock()
+        llm.invoke.return_value.content = "v1\nv2\nv3"
+
+        result = multi_query_retrieve("q", llm, store, n_variants=3, top_k=5)
+
+        names = [d.page_content for d in result.documents]
+        assert len(names) == 5
+        assert {"b0", "c0"} <= set(names)
+        assert names[:3] == ["a0", "b0", "c0"]
