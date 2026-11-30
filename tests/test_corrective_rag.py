@@ -197,3 +197,60 @@ class TestBuildCragGraph:
         assert result["answer"] == "Web-grounded answer."
         assert result["used_web"] is True
         assert result["documents"] == [web_doc]
+
+
+class TestCragGraphWebFallback:
+    """Runs the real compiled LangGraph (no network): web results must reach generation."""
+
+    @staticmethod
+    def _llm(grades):
+        from unittest.mock import MagicMock
+
+        seen = {"prompts": []}
+        grade_iter = iter(grades)
+
+        def invoke(prompt):
+            resp = MagicMock()
+            if prompt.strip().endswith("Answer with exactly one word: yes or no."):
+                resp.content = next(grade_iter)
+            else:
+                seen["prompts"].append(prompt)
+                resp.content = "answer"
+            return resp
+
+        llm = MagicMock()
+        llm.invoke.side_effect = invoke
+        return llm, seen
+
+    @staticmethod
+    def _store(n):
+        from unittest.mock import MagicMock
+
+        store = MagicMock()
+        store.similarity_search.return_value = [
+            Document(page_content=f"local-{i}", metadata={"source": f"l{i}"}) for i in range(n)
+        ]
+        return store
+
+    def test_web_docs_replace_stale_relevant_docs(self, monkeypatch):
+        from src.techniques import corrective_rag as mod
+
+        web = [Document(page_content="web-result", metadata={"source": "w"})]
+        monkeypatch.setattr(mod, "_web_search", lambda q: web)
+        llm, seen = self._llm(["yes", "no", "no", "no"])  # ratio 0.25 < 0.5 -> web search
+
+        out = mod.build_crag_graph(self._store(4), llm).invoke({"query": "q"})
+
+        assert out["used_web"] is True
+        assert "web-result" in seen["prompts"][-1]
+        assert "local-0" not in seen["prompts"][-1]
+
+    def test_used_web_false_when_search_returns_nothing(self, monkeypatch):
+        from src.techniques import corrective_rag as mod
+
+        monkeypatch.setattr(mod, "_web_search", lambda q: [])
+        llm, _ = self._llm(["no", "no"])
+
+        out = mod.build_crag_graph(self._store(2), llm).invoke({"query": "q"})
+
+        assert out["used_web"] is False
